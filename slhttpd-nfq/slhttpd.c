@@ -446,19 +446,20 @@ static int cb(struct nfq_q_handle *qh, struct nfgenmsg *nfmsg,
 	/* note that all sources and destinations are swapped since we're
 	 * responding to a peer.
 	 */
-	if (ith->syn && !ith->ack) {
-		/* we got a SYN, we return a SYN-ACK with SEQ%16=0 for state REQ */
-		oth = build_syn_ack(odata, ith->dest, ith->source,
-		                    htonl((isn << 4) + SLH_ST_REQ - 1),  /* -1 for the SYN */
-		                    htonl(ntohl(ith->seq) + 1));
-		isn++;
-	}
-	else if (ith->rst) {
+	if (ith->rst) {
 		/* never reply anything to an RST */
 		goto drop;
 	}
 	else if (!ith->ack) {
-		/* we want an ACK here */
+		if (ith->syn) {
+			/* we got a SYN, we return a SYN-ACK with SEQ%16=0 for state REQ */
+			oth = build_syn_ack(odata, ith->dest, ith->source,
+		                            htonl((isn << 4) + SLH_ST_REQ - 1),  /* -1 for the SYN */
+		                            htonl(ntohl(ith->seq) + 1));
+			isn++;
+			goto send_ip;
+		}
+		/* for all other cases, we want an ACK here */
 		goto send_rst;
 	}
 	else if (st == SLH_ST_REQ) {
