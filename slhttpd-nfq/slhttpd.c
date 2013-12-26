@@ -505,16 +505,17 @@ static int cb(struct nfq_q_handle *qh, struct nfgenmsg *nfmsg,
 			parse++;
 		}
 
-		if (size < 10)
-			sizelen = 1;
-		else if (size < 100)
-			sizelen = 2;
-		else if (size < 1000)
-			sizelen = 3;
-		else if (size < 10000)
-			sizelen = 4;
-		else
-			sizelen = 5;
+		sizelen = 1;
+		if (size >= 10) {
+			if (size < 100)
+				sizelen = 2;
+			else if (size < 1000)
+				sizelen = 3;
+			else if (size < 10000)
+				sizelen = 4;
+			else
+				sizelen = 5;
+		}
 
 		/* check HTTP version */
 		while (parse < itail && *parse != ' ' && *parse != '\n')
