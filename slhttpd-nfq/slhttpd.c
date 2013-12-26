@@ -519,7 +519,7 @@ static int cb(struct nfq_q_handle *qh, struct nfgenmsg *nfmsg,
 		while (parse < itail && *parse != ' ' && *parse != '\n')
 			parse++;
 
-		if (parse + 9 <= itail && memcmp(parse, " HTTP/1.", 8) == 0) {
+		if (parse + 9 <= itail && *((uint32_t *)(parse+1)) == ntohl(0x48545450)) { /* "HTTP" */
 			ver = parse[8] == '1';
 			parse += 9;
 		}
