@@ -796,15 +796,16 @@ void sigint(int sig)
 	must_stop = 1;
 }
 
-int main(int argc, char **argv)
+/* arg contains the thread index (0 for the master) */
+void *start(void *arg)
 {
+	char buf[4096];
 	struct sigaction sa;
 	struct nfq_handle *h;
 	struct nfq_q_handle *qh;
-	char buf[4096];
-	int err;
 	int val;
 	int fd;
+	int err;
 
 	err = 1;
 	h = nfq_open();
@@ -827,7 +828,7 @@ int main(int argc, char **argv)
 		goto leave_close;
 	}
 
-	qh = nfq_create_queue(h, 0, &cb, NULL);
+	qh = nfq_create_queue(h, (long)arg, &cb, NULL);
 	if (!qh) {
 		perror("nfq_create_queue()");
 		goto leave_close;
@@ -874,7 +875,7 @@ int main(int argc, char **argv)
 			break;
 		}
 
-		//printf("@%d: buf=%p val=%d\n", __LINE__, buf, val);
+		//printf("@%d: buf=%p val=%d queue=%d\n", __LINE__, buf, val, (int)(long)arg);
 		if (nfq_handle_packet(h, buf, val) < 0) {
 			perror("nfq_handle_packet()\n");
 			break;
@@ -890,5 +891,10 @@ int main(int argc, char **argv)
  leave_close:
 	nfq_close(h);
  leave:
-	return err;
+	return (void *)(long)err;
+}
+
+int main(int argc, char **argv)
+{
+	return (long)start(0);
 }
