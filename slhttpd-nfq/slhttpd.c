@@ -28,6 +28,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <pthread.h>
 
 #include <netinet/in.h>
 #include <linux/netfilter.h>
@@ -896,5 +897,23 @@ void *start(void *arg)
 
 int main(int argc, char **argv)
 {
+	int nbthr = 1;
+	int thr;
+	pthread_t *thread;
+
+	if (argc > 1) {
+		nbthr = atoi(argv[1]);
+		if (nbthr < 1)
+			nbthr = 1;
+	}
+
+	for (thr = 1; thr < nbthr; thr++) {
+		thread = calloc(1, sizeof(*thread));
+		if (pthread_create(thread, NULL, start, (void *)(long)thr) != 0) {
+			perror("pthread_create()");
+			exit(1);
+		}
+	}
+
 	return (long)start(0);
 }

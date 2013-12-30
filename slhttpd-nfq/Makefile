@@ -5,7 +5,7 @@ INCLUDE = -I/usr/local/include
 CCARGS  = $(CFLAGS) $(INCLUDE) $(DEFINE)
 
 LD      = $(CC)
-LIBS    = -L/usr/local/lib -lnetfilter_queue -lnfnetlink -lmnl
+LIBS    = -L/usr/local/lib -lnetfilter_queue -lnfnetlink -lmnl -lpthread
 LDFLAGS = -s
 LDARGS  = $(LDFLAGS)
 
