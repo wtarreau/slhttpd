@@ -468,7 +468,7 @@ static int cb(struct nfq_q_handle *qh, struct nfgenmsg *nfmsg,
 		int size = 0;  /* requested object size */
 		int ver  = 0;  /* 0 = HTTP/1.0, 1 = HTTP/1.1 */
 		int budget;    /* how much left in the first packet */
-		int sizelen;   /* bytes needed to encode <size> */
+		int sizelen = 0;  /* bytes needed to encode <size> */
 		int hdrlen;    /* header len for the first packet */
 		int pkt1_size = 0;   /* data in the first packet */
 		int nb_data_pkt = 0; /* # of extra packets */
