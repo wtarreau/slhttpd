@@ -1,0 +1,330 @@
+SLHTTPD Installation Guide
+===================================
+
+This guide provides instructions for compiling and installing SLHTTPD,
+including its XDP eBPF program and the kernel module.
+
+1. Prepare the build environment
+--------------------------------
+
+To compile the eBPF programs and the packetshield.ko kernel module, you must
+provide the path to the target kernel source directory via the KDIR environment
+variable.
+
+Prerequisites:
+
+    **Kernel Version**:   SLHTTPD requires Linux kernel version 6.9.0 or newer.
+                          The build will fail if the kernel version is older.
+
+    **Toolchains**:       The Makefile supports cross-compilation using Formilux
+                          toolchains if FLXCROSS_noarch and FLXROOTDIR_noarch
+                          environment variables are set. Otherwise, the build will
+                          use the host's local GCC and LLVM and will print a warning.
+
+    **Makefile Targets**: The Makefile provides clean, bpfclean, and kmodclean
+                          targets to clean the build artifacts.
+
+Compiling the Target Kernel
+
+If your build machine is already running the target kernel, you can skip this
+section. Otherwise, follow these steps to compile it.
+
+A. Install kernel and libbpf build dependencies
+
+    For Debian/Ubuntu:
+
+	$ sudo apt-get install fakeroot build-essential libncurses-dev bison flex \
+	xz-utils bc libssl-dev libelf-dev gnupg2 zlib1g
+
+    For Fedora/Red Hat:
+
+	$ sudo dnf group install "Development Tools"
+	$ sudo dnf install ncurses-devel bison flex elfutils-libelf-devel \
+		openssl-devel zlib-ng-compat
+
+B. Download and verify the kernel source
+
+It's good practice to verify the integrity of the downloaded archive using its
+PGP signature.
+
+	# Import keys for verification
+	$ gpg2 --locate-keys torvalds@kernel.org gregkh@kernel.org
+
+	# Download kernel source and its signature
+	$ wget https://www.kernel.org/pub/linux/kernel/v6.x/linux-6.9.tar.gz
+	$ wget https://www.kernel.org/pub/linux/kernel/v6.x/linux-6.9.tar.sign
+
+	# Verify the archive
+	$ gpg2 --verify linux-6.9.tar.sign linux-6.9.tar.gz
+
+	# Unpack the archive if verification is successful
+	$ tar xvf linux-6.9.tar.gz
+
+C. Configure and compile the kernel
+
+	$ cd linux-6.9
+
+	# Copy your current kernel configuration as a base
+	$ cp -v /boot/config-$(uname -r) .config
+
+	# Update the configuration for the target kernel version, accepting defaults
+	$ make olddefconfig
+
+	# Compile the kernel
+	$ make -j $(nproc)
+
+D. Set KDIR environment variable
+
+Set the KDIR variable to your kernel source directory. Using an absolute path is recommended.
+
+	$ export KDIR=$(pwd)/linux-6.9
+
+E. Install the compiled target kernel and update bootloader (Optional)
+
+If you plan to boot into the newly compiled kernel, install it and update your
+bootloader.
+
+	# Install the modules and the new kernel
+	$ sudo make modules_install
+	$ sudo make install
+
+    For Debian/Ubuntu:
+
+	$ sudo update-initramfs -c -k 6.9.0
+	$ sudo update-grub
+
+    For Fedora/Red Hat:
+
+	$ sudo grub2-mkconfig -o /boot/grub2/grub.cfg
+	$ sudo grubby --set-default /boot/vmlinuz-6.9.0
+
+Important: If you reboot your machine, you must export the KDIR variable again.
+
+2. Build Packetshield
+---------------------
+
+Build eBPF Programs and Kernel Module
+
+To build both the eBPF programs and packetshield.ko, run:
+
+	$ make KDIR=/path/to/target/kernel
+
+To build only the eBPF programs:
+
+	$ make KDIR=/path/to/target/kernel bpf
+
+Note: The packetshield.ko module includes the compiled eBPF bytecode. Therefore,
+      if you modify any eBPF program, you must recompile the kernel module.
+
+After a successful build, the compiled artifacts can be found in:
+
+    src/: eBPF object files and headers with their bytecode (*.skel.h).
+
+    kmod/: The packetshield.ko kernel module.
+
+3. Build Optional Tools
+-----------------------
+
+**bpftool**
+
+Building bpftool is optional but highly recommended for inspecting the state of
+eBPF programs. Standard Linux distributions often ship outdated versions,
+so it's best to build it from the target kernel source.
+
+	# Navigate to the bpftool source in your target kernel directory
+	$ cd $KDIR/tools/bpf
+
+	# Compile it (-V will print bpftool version)
+	$ make
+	$ bpftool/bpftool -V
+
+	# Install bpftool. If 'prefix' environment variable is provided, bpftool
+	# will be installed by default in /prefix, otherwise it will be in
+	# /usr/local/bin 
+	$ sudo make install
+
+**libbpf and it's headers**
+
+The packetshield-monitor daemon (described below) depends from libbpf. Standard
+Linux distributions often ship the outdated versions of libbpf, so it's best to
+build it from the target kernel source.
+
+	# Navigate to the libbpf source in your target kernel directory
+	$ cd $KDIR/tools/lib/bpf
+
+	# Compile it
+	$ make
+	$ find . -name '*libbpf.a'
+	./libbpf.a
+
+	# Install libbpf and its headers. If DESTDIR and 'prefix' environment
+	# variables are provided, DESTDIR will define the local root and 'prefix'
+	# the subfolders within this local root.
+	# By default libbpf will be installed in /usr/local/lib64 and its headers
+	# in /usr/local/include
+	$ sudo make install
+
+**packetshield-monitor**
+
+The packetshield-monitor daemon is used to manage eBPF programs.
+
+	$ git clone https://gitlab.int.haproxy.com/vkrasnobaeva/packetshield_monitor.git
+
+	$ cd packetshield_monitor && make
+
+To provide custom pathes to libbpf and its headers. You can invoke make with the
+following environment variables:
+
+	$ cd packetshield-monitor && make LIBBPF_LIBPATH=/custom/sysroot/usr/lib64 \
+		LIBBPF_HRDPATH=/custom/sysroot/usr/include
+
+More details about packetshield-monitor installation can be found here:
+
+
+4. Load the Kernel Module
+-------------------------
+
+Use lsmod to check if a packetshield module is already loaded. If it is, you
+must unload it before proceeding. Any pre-existing module is likely the older,
+in-tree version (Packetshield 2.0), which does not provide eBPF support.
+
+	$ lsmod | grep packetshield
+
+Load the new module:
+
+	$ sudo insmod kmod/packetshield.ko
+
+Confirm the module is loaded by checking dmesg:
+
+   [240853.170353] Loading packetshield
+   [240853.170394] Packetshield is compiled with QUIC support, please, provide cluster secret from haproxy
+   [240853.170399] Packetshield is compiled with eBPF support, please, start packetshield_monitor app to attach eBPF programs to the protected ports.
+
+To verify the correct module is active, check the contents of the
+/sys/packetshield directory.
+
+	$ ls -al /sys/packetshield/
+	total 0
+	drwxr-xr-x  3 root root    0 juil. 25 16:42 .
+	dr-xr-xr-x 14 root root    0 juil. 22 21:46 ..
+	drwxr-xr-x  2 root root    0 juil. 25 16:42 bpf_objects
+	-rw-r--r--  1 root root 4096 juil. 25 16:42 instances
+
+The presence of the bpf_objects subdirectory is crucial, as this is where the
+eBPF program bytecode is exported. If this directory is missing, it means the
+wrong version of the module (likely the older, in-tree packetshield.ko) is loaded.
+
+5. Load the eBPF Programs
+-------------------------
+
+The packetshield-monitor daemon loads and attaches eBPF programs to your
+protected network interfaces.
+
+A. Run the Monitor
+
+For testing, run the monitor in the foreground. The -f flag runs it in the
+foreground, and -u ensures that eBPF programs are detached and unloaded on exit.
+
+	$ sudo ./packetshield-monitor -f -u
+
+For production, it is recommended to run it as a daemon without any arguments:
+
+	$ sudo ./packetshield-monitor
+
+On startup, the monitor will scan instances subfolders in /sys/packetshield and
+attach eBPF programs to any interfaces added in the ifaces files. You will see
+logs similar to this:
+
+2025-07-28 09:07:07: INFO: Found 'ens6f0' as protected port for the instance 'foobar'.
+2025-07-28 09:07:07: INFO: Try to load and to attach 'trace_napi_poll'.
+2025-07-28 09:07:08: INFO: BPF object from '/sys/packetshield/bpf_objects/xdp_ps' is loaded in kernel.
+2025-07-28 09:07:08: INFO: Attached 'xdp_ps' BPF prog to 'ens6f0'.
+2025-07-28 09:07:08: INFO: BPF link for 'xdp_ps' prog is pinned to '/sys/fs/bpf/packetshield_links/xdp_ps_ens6f0_link'.
+2025-07-28 09:07:09: INFO: BPF object from '/sys/packetshield/bpf_objects/tc_ps' is loaded in kernel.
+2025-07-28 09:07:09: INFO: Attached 'tc_ingress_ps' BPF prog to 'ens6f0'.
+2025-07-28 09:07:09: INFO: BPF link for 'tc_ingress_ps' prog is pinned to '/sys/fs/bpf/packetshield_links/tc_ingress_ps_ens6f0_link'.
+2025-07-28 09:07:09: INFO: Attached 'tc_egress_ps' BPF prog to 'ens6f0'.
+2025-07-28 09:07:09: INFO: BPF link for 'tc_egress_ps' prog is pinned to '/sys/fs/bpf/packetshield_links/tc_egress_ps_ens6f0_link'.
+2025-07-28 09:07:09: INFO: Start to listen on netlink socket fd=4.
+2025-07-28 09:07:07: INFO: Found 'ens6f0' as protected port for the instance 'foobar'.
+2025-07-28 09:07:08: INFO: BPF object from '/sys/packetshield/bpf_objects/xdp_ps' is loaded in kernel.
+2025-07-28 09:07:08: INFO: Attached 'xdp_ps' BPF prog to 'ens6f0'.
+...
+
+By default, logs are sent to syslog with facility user and severity INFO.
+
+B. Verify with bpftool
+
+Use bpftool to confirm that the programs are loaded correctly.
+
+	# Show loaded eBPF programs
+	$ sudo bpftool prog list
+
+The output should show all programs loaded:
+
+	...
+	55: tracing  name trace_napi_poll  tag 3113892b33377acd  gpl
+		loaded_at 2025-07-28T09:07:07+0000  uid 0
+		xlated 72B  jited 94B  memlock 4096B
+		btf_id 117
+	59: xdp  name xdp_ps  tag 5330400fe14d5f17  gpl
+		loaded_at 2025-07-28T09:07:08+0000  uid 0
+		xlated 4016B  jited 2281B  memlock 4096B  map_ids 15,14
+		btf_id 118
+	62: sched_cls  name tc_ingress_ps  tag 9b7f86d7981e19e0  gpl
+		loaded_at 2025-07-28T09:07:09+0000  uid 0
+		xlated 4264B  jited 2486B  memlock 8192B  map_ids 18,17
+		btf_id 119
+	63: sched_cls  name tc_egress_ps  tag 5f04d53744d61a4b  gpl
+		loaded_at 2025-07-28T09:07:09+0000  uid 0
+		xlated 168B  jited 114B  memlock 4096B  map_ids 18,17
+		btf_id 119
+
+Use bpftool to confirm that the programs are attached as expected.
+
+	# Show programs attached to network interfaces
+	$ sudo bpftool net
+    
+The output should show xdp_ps, tc_ingress_ps, and tc_egress_ps attached to your interface.
+
+	...
+	xdp:
+	ens6f0(6) driver id 59
+
+	tc:
+	ens6f0(6) tcx/ingress tc_ingress_ps prog_id 62 link_id 8
+	ens6f0(6) tcx/egress tc_egress_ps prog_id 63 link_id 9
+
+	flow_dissector:
+
+	netfilter:
+
+Manual Loading
+
+You can also load programs manually (via ip link and bpftool) using the provided
+scripts:
+
+	Attach: scripts/attach.sh
+
+	Detach: scripts/detach.sh
+
+Note: If you load programs manually, you must also unload them manually.
+The monitor's -u flag will not manage programs it did not load.
+
+6. Unload the eBPF Programs
+---------------------------
+
+If you started packetshield-monitor with the -u flag, the programs will be
+automatically detached when the monitor stops (e.g., via Ctrl+C or kill -TERM).
+
+If the monitor was run without -u, the programs will remain attached after its
+stop. But you can easily detach them by removing the pinned BPF links:
+
+    $ sudo rm -rf /sys/fs/bpf/packetshield_links
+
+In this case, if the ifaces list from /sys/packetshield was unchanged, the
+programs will be re-attached automatically the next time when the monitor starts.
+
+All programs can be also detached and unloaded via scripts/detach.sh in the case,
+when they were loaded and attached manually (ip link and bpftool) or by
+scripts/attach.sh
